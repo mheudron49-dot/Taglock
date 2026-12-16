@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: -apple-system, system-ui, sans-serif; }
+    #map { position: absolute; inset: 0; }
+    .card {
+      position: absolute; left: 10px; right: 10px; z-index: 1000;
+      background: #fff; border-radius: 14px; padding: 12px 14px;
+      box-shadow: 0 4px 18px rgba(0,0,0,.25);
+    }
+    #panel { bottom: 14px; }
+    #status { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+    #details { font-size: 13px; color: #555; line-height: 1.4; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    .row > * { flex: 1; text-align: center; padding: 9px 4px; border-radius: 10px; border: 0;
+               font-size: 14px; background: #f0f0f0; color: #111; text-decoration: none; }
+    .row .primary { background: #1a73e8; color: #fff; }
+    select { appearance: none; }
+    button:disabled { opacity: .5; }
+
+    /* Antivol */
+    #lockRow { margin-top: 10px; padding-top: 10px; border-top: 1px solid #eee; }
+    #lockState { font-size: 14px; font-weight: 600; }
+    #lockSub { font-size: 12px; color: #666; margin-top: 2px; line-height: 1.35; }
+    #lockBtn { flex: 3; font-weight: 600; }
+    #lockBtn.lock { background: #c5221f; color: #fff; }
+    #lockBtn.unlock { background: #1e8e3e; color: #fff; }
+    #settingsBtn { flex: 1; }
+
+    /* Alarme */
+    #alarm { top: 12px; background: #c5221f; color: #fff; display: none; }
+    #alarm b { font-size: 16px; }
+    #alarm .row > * { background: rgba(255,255,255,.2); color: #fff; }
+    #alarm .row .primary { background: #fff; color: #c5221f; font-weight: 600; }
+    #alarmText { font-size: 13px; margin-top: 4px; line-height: 1.4; }
+
+    /* Fenêtres (réglages, confirmation) */
+    .overlay { position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.45);
+               display: none; align-items: flex-end; }
+    .overlay.show { display: flex; }
+    .sheet { background: #fff; width: 100%; border-radius: 16px 16px 0 0; padding: 16px 16px 22px;
+             max-height: 90%; overflow-y: auto; box-sizing: border-box; }
+    .sheet h2 { margin: 0 0 4px; font-size: 18px; }
+    .sheet h3 { margin: 18px 0 4px; font-size: 15px; }
+    .hint { font-size: 12.5px; color: #666; line-height: 1.4; }
+    .slider { margin-top: 10px; }
+    .slider label { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; }
+    .slider input { width: 100%; margin: 8px 0 2px; }
+    .ends { display: flex; justify-content: space-between; font-size: 11px; color: #888; }
+    .pending { color: #e8710a; font-size: 12.5px; margin-top: 6px; }
+    .ok { color: #1e8e3e; font-size: 12.5px; margin-top: 6px; }
+    .err { color: #c5221f; font-size: 12.5px; margin-top: 6px; }
+    #toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 3000;
+             background: #323232; color: #fff; padding: 9px 14px; border-radius: 10px; font-size: 13px;
+             display: none; max-width: 90%; }
+  </style>
+</head>
+<body data-key="<?= key ?>">
+  <div id="map"></div>
+
+  <div id="alarm" class="card">
+    <b>🚨 Alarme antivol</b>
+    <div id="alarmText"></div>
+    <div class="row">
+      <button id="alarmSee">Voir</button>
+      <button id="alarmAck" class="primary">J'ai vu</button>
+    </div>
+  </div>
+
+  <div id="panel" class="card">
+    <div id="status">Chargement...</div>
+    <div id="details"></div>
+    <div class="row">
+      <select id="hours">
+        <option value="1">1 h</option>
+        <option value="6">6 h</option>
+        <option value="24" selected>24 h</option>
+        <option value="168">7 j</option>
+      </select>
+      <button id="center">Centrer</button>
+      <a id="nav" class="primary" target="_blank" href="#">Y aller</a>
+    </div>
+    <div id="lockRow">
+      <div id="lockState">Antivol : ...</div>
+      <div id="lockSub"></div>
+      <div class="row">
+        <button id="lockBtn" disabled>...</button>
+        <button id="settingsBtn">⚙️ Réglages</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Réglages -->
+  <div id="settings" class="overlay">
+    <div class="sheet">
+      <h2>Réglages de l'antivol</h2>
+      <div class="hint">Plus la sensibilité est basse, moins le vent ou un passant qui frôle la moto déclenchent l'alarme.</div>
+
+      <div class="slider">
+        <label><span>Sensibilité inclinaison</span><span id="tiltVal"></span></label>
+        <input id="tiltSens" type="range" min="1" max="10" step="1">
+        <div class="ends"><span>1 · peu sensible</span><span>10 · très sensible</span></div>
+        <div class="hint" id="tiltHint"></div>
+      </div>
+
+      <div class="slider">
+        <label><span>Sensibilité vibrations</span><span id="vibVal"></span></label>
+        <input id="vibSens" type="range" min="1" max="10" step="1">
+        <div class="ends"><span>1 · peu sensible</span><span>10 · très sensible</span></div>
+        <div class="hint" id="vibHint"></div>
+      </div>
+      <div id="settingsState"></div>
+      <div class="row"><button id="saveSettings" class="primary">Enregistrer</button></div>
+
+      <h3>Calibration du capteur</h3>
+      <div class="hint">À faire une fois, moto bien droite : elle sert de référence pour mesurer l'inclinaison.</div>
+      <div id="tiltNow" class="hint"></div>
+      <div id="calibState"></div>
+      <div class="row"><button id="calibBtn">📐 Calibrer</button></div>
+
+      <div class="row"><button id="closeSettings">Fermer</button></div>
+    </div>
+  </div>
+
+  <!-- Confirmation calibration -->
+  <div id="calibConfirm" class="overlay">
+    <div class="sheet">
+      <h2>📐 Calibration</h2>
+      <p class="hint" style="font-size:14px;color:#333">
+        1. Mets la moto <b>bien droite</b> (béquille centrale, ou tenue verticale par quelqu'un).<br>
+        2. Ne la touche plus : la calibration se fera au <b>prochain message de la moto</b>
+        (<span id="calibWhen"></span>) et dure 2 secondes.<br>
+        3. Le résultat s'affichera ici quelques secondes après.
+      </p>
+      <div class="row">
+        <button id="calibCancel">Annuler</button>
+        <button id="calibGo" class="primary">La moto est droite, calibrer</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+<script>
+  var KEY = document.body.dataset.key;
+  var PARKED_MS = 5 * 60 * 1000, MOVING_MS = 2 * 60 * 1000;   // intervalles du firmware (config.h)
+  var map = L.map('map', { zoomControl: false }).setView([46.6, 2.4], 6);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '© OpenStreetMap'
+  }).addTo(map);
+
+  var trail = L.polyline([], { color: '#1a73e8', weight: 4, opacity: .7 }).addTo(map);
+  var dots = L.layerGroup().addTo(map);
+  var marker = null, alarmMarker = null;
+  var lastPos = null, lastData = null, av = null;
+  var firstLoad = true, seenAlarm = 0, busy = false;
+
+  function $(id) { return document.getElementById(id); }
+  function ago(ms) {
+    var s = Math.round((Date.now() - ms) / 1000);
+    if (s < 60) return 'il y a ' + s + ' s';
+    if (s < 3600) return 'il y a ' + Math.round(s / 60) + ' min';
+    if (s < 86400) return 'il y a ' + Math.round(s / 3600) + ' h';
+    return 'il y a ' + Math.round(s / 86400) + ' j';
+  }
+  function hhmm(ms) {
+    return new Date(ms).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  function hm(ms) { return new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.style.display = 'block';
+    clearTimeout(toast.h); toast.h = setTimeout(function () { t.style.display = 'none'; }, 5000);
+  }
+
+  // Mêmes formules que le firmware (antivol.h)
+  function tiltDeg(s) { return 22 - 2 * s; }
+  function vibG(s) { return 0.60 * Math.pow(0.05, (s - 1) / 9); }
+
+  // Heure estimée du prochain message de la moto (= quand elle recevra les ordres)
+  function nextMsg() {
+    if (!lastData || !lastData.last) return 'au prochain message';
+    var moving = lastPos && lastPos.speed > 8;
+    var t = lastData.last.t + (moving ? MOVING_MS : PARKED_MS);
+    return t > Date.now() ? 'vers ' + hm(t) : 'd\'ici quelques minutes';
+  }
+
+  // ------------------------------------------------------------------
+  //  Carte et position (inchangé)
+  // ------------------------------------------------------------------
+  function render(d) {
+    lastData = d;
+    lastPos = d.lastPos;
+    renderAntivol(d.antivol);
+
+    var pts = d.positions.map(function (p) { return [p.lat, p.lon]; });
+    trail.setLatLngs(pts);
+    dots.clearLayers();
+    d.positions.forEach(function (p) {
+      L.circleMarker([p.lat, p.lon], { radius: 3, color: '#1a73e8', fillOpacity: 1 })
+        .bindPopup(hhmm(p.t) + '<br>' + p.speed + ' km/h').addTo(dots);
+    });
+
+    lastPos = d.lastPos;
+    if (!lastPos) {
+      $('status').textContent = 'Aucune position reçue pour l\'instant';
+      $('details').textContent = d.last ? 'Dernier message : ' + ago(d.last.t) : '';
+      return;
+    }
+
+    var ll = [lastPos.lat, lastPos.lon];
+    if (!marker) marker = L.marker(ll).addTo(map); else marker.setLatLng(ll);
+    marker.bindPopup('<b>Dernière position</b><br>' + hhmm(lastPos.t));
+
+    var moving = lastPos.speed > 8 && (Date.now() - lastPos.t) < 5 * 60 * 1000;
+    var fresh = d.last && (Date.now() - d.last.t) < 20 * 60 * 1000;
+    var color = moving ? '#e8710a' : (fresh ? '#1e8e3e' : '#999');
+    $('status').innerHTML =
+      '<span class="dot" style="background:' + color + '"></span>' +
+      (moving ? 'En mouvement · ' + lastPos.speed + ' km/h' : 'À l\'arrêt') +
+      ' — ' + ago(lastPos.t);
+
+    var det = 'Position : ' + hhmm(lastPos.t) + ' · ' + lastPos.sats + ' sat. · HDOP ' + lastPos.hdop;
+    if (d.last) {
+      det += '<br>Dernier message : ' + ago(d.last.t);
+      if (d.last.type === 'heartbeat') det += ' (pas de fix GPS)';
+      if (d.last.rssi !== null) det += ' · RSSI ' + d.last.rssi + ' dBm';
+      if (!fresh) det += '<br>⚠️ Aucun message depuis plus de 20 min';
+    }
+    $('details').innerHTML = det;
+    $('nav').href = 'https://www.google.com/maps/dir/?api=1&destination=' + lastPos.lat + ',' + lastPos.lon;
+
+    if (firstLoad) {
+      if (pts.length > 1) map.fitBounds(trail.getBounds(), { padding: [30, 30], maxZoom: 16 });
+      else map.setView(ll, 16);
+      firstLoad = false;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  //  Antivol
+  // ------------------------------------------------------------------
+  function renderAntivol(a) {
+    av = a;
+    var des = a.desired, rep = a.reported, pend = a.pending;
+
+    // Bouton : on agit sur l'état VOULU
+    var b = $('lockBtn');
+    b.disabled = busy;
+    b.textContent = des.locked ? '🔓 Déverrouiller' : '🔒 Verrouiller';
+    b.className = des.locked ? 'unlock' : 'lock';
+
+    var state, sub = '';
+    if (pend.lock) {
+      state = des.locked ? '⏳ Verrouillage en attente' : '⏳ Déverrouillage en attente';
+      sub = 'La moto le recevra à son prochain message (' + nextMsg() + ').';
+    } else if (rep && rep.locked) {
+      state = rep.armed ? '🔒 Verrouillée — surveillance active' : '🔒 Verrouillée';
+      sub = 'Alarme si inclinaison > ' + tiltDeg(rep.tiltSens) + '° ou vibrations > ' +
+            vibG(rep.vibSens).toFixed(2) + ' g.';
+    } else {
+      state = '🔓 Déverrouillée';
+      sub = 'Aucune alarme ne se déclenche.';
+    }
+    if (rep && rep.imuOk === false) sub += '<br>⚠️ Capteur MPU6050 non détecté sur la moto.';
+    else if (rep && !rep.calibrated) sub += '<br>ℹ️ Capteur pas encore calibré (Réglages).';
+    if (!a.apiReady) sub += '<br>⚠️ Ordres impossibles : clé TTN_API_KEY ou moto pas encore vue (voir README).';
+    $('lockState').textContent = state;
+    $('lockSub').innerHTML = sub;
+
+    renderAlarms(a.alarms);
+    if ($('settings').classList.contains('show')) renderSettingsState();
+  }
+
+  function renderAlarms(list) {
+    var box = $('alarm');
+    if (!list || !list.length) {
+      box.style.display = 'none';
+      if (alarmMarker) { map.removeLayer(alarmMarker); alarmMarker = null; }
+      return;
+    }
+    var last = list[list.length - 1];
+    var txt = hhmm(last.t) + ' (' + ago(last.t) + ') : ' + last.text;
+    if (list.length > 1) txt += '<br>+ ' + (list.length - 1) + ' alarme(s) précédente(s)';
+    if (last.lat === null) txt += '<br>Position inconnue au moment de l\'alarme (pas de fix GPS).';
+    $('alarmText').innerHTML = txt;
+    $('alarmSee').disabled = last.lat === null;
+    box.style.display = 'block';
+
+    if (last.lat !== null) {
+      var ll = [last.lat, last.lon];
+      if (!alarmMarker) alarmMarker = L.circleMarker(ll, { radius: 10, color: '#c5221f', fillOpacity: .5 }).addTo(map);
+      else alarmMarker.setLatLng(ll);
+    }
+    if (last.t > seenAlarm) {             // nouvelle alarme : le téléphone vibre
+      if (seenAlarm && navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
+      seenAlarm = last.t;
+    }
+  }
+
+  function call(fn, args, done) {
+    busy = true; $('lockBtn').disabled = true;
+    var r = google.script.run
+      .withSuccessHandler(function (a) { busy = false; renderAntivol(a); if (done) done(a); })
+      .withFailureHandler(function (e) { busy = false; $('lockBtn').disabled = false; toast('Erreur : ' + e.message); });
+    r[fn].apply(r, [KEY].concat(args || []));
+  }
+
+  $('lockBtn').onclick = function () {
+    if (!av) return;
+    var want = !av.desired.locked;
+    call('setLock', [want], function () {
+      toast(want ? 'Verrouillage envoyé : actif au prochain message de la moto.'
+                 : 'Déverrouillage envoyé : actif au prochain message de la moto.');
+    });
+  };
+
+  $('alarmAck').onclick = function () { call('ackAlarms'); };
+  $('alarmSee').onclick = function () { if (alarmMarker) map.setView(alarmMarker.getLatLng(), 17); };
+
+  // --- Réglages ---
+  function showSliders() {
+    var t = +$('tiltSens').value, v = +$('vibSens').value;
+    $('tiltVal').textContent = t + '/10';
+    $('vibVal').textContent = v + '/10';
+    $('tiltHint').textContent = 'Alarme si la moto penche de plus de ' + tiltDeg(t) + '° par rapport au moment du verrouillage, pendant au moins 1 s.';
+    $('vibHint').textContent = 'Alarme après 3 secousses de plus de ' + vibG(v).toFixed(2) + ' g en 2 s.';
+  }
+  function renderSettingsState() {
+    var des = av.desired, rep = av.reported, pend = av.pending;
+    $('settingsState').innerHTML = pend.settings
+      ? '<div class="pending">⏳ Envoyé, en attente de la moto (' + nextMsg() + ').</div>'
+      : '<div class="ok">✓ La moto utilise ces réglages.</div>';
+
+    $('tiltNow').textContent = rep && rep.tilt !== null && rep.tilt !== undefined
+      ? 'Inclinaison actuelle de la moto : ' + rep.tilt + '° (au dernier message, ' + ago(rep.t) + ')' : '';
+
+    var c = '';
+    if (pend.calib) c = '<div class="pending">⏳ Calibration demandée : garde la moto droite jusqu\'au prochain message (' + nextMsg() + ').</div>';
+    else if (rep && rep.calibFailed && des.calib) c = '<div class="err">✗ Calibration ratée : la moto bougeait (ou capteur absent). Recommence.</div>';
+    else if (rep && rep.calibrated) c = '<div class="ok">✓ Capteur calibré.</div>';
+    else c = '<div class="pending">Pas encore calibré.</div>';
+    $('calibState').innerHTML = c;
+    $('calibBtn').disabled = pend.calib;
+  }
+
+  $('settingsBtn').onclick = function () {
+    if (!av) return;
+    $('tiltSens').value = av.desired.tiltSens;
+    $('vibSens').value = av.desired.vibSens;
+    showSliders();
+    renderSettingsState();
+    $('settings').classList.add('show');
+  };
+  $('closeSettings').onclick = function () { $('settings').classList.remove('show'); };
+  $('tiltSens').oninput = showSliders;
+  $('vibSens').oninput = showSliders;
+  $('saveSettings').onclick = function () {
+    call('saveSettings', [+$('tiltSens').value, +$('vibSens').value], function () {
+      toast('Réglages envoyés : appliqués au prochain message de la moto.');
+    });
+  };
+
+  // --- Calibration ---
+  $('calibBtn').onclick = function () {
+    $('calibWhen').textContent = nextMsg();
+    $('calibConfirm').classList.add('show');
+  };
+  $('calibCancel').onclick = function () { $('calibConfirm').classList.remove('show'); };
+  $('calibGo').onclick = function () {
+    $('calibConfirm').classList.remove('show');
+    call('requestCalibration', [], function () { toast('Calibration demandée : ne bouge plus la moto.'); });
+  };
+
+  // ------------------------------------------------------------------
+  function load() {
+    var h = $('hours').value;
+    google.script.run
+      .withSuccessHandler(render)
+      .withFailureHandler(function (e) { $('status').textContent = 'Erreur : ' + e.message; })
+      .getPositions(KEY, h);
+  }
+
+  $('center').onclick = function () {
+    if (lastPos) map.setView([lastPos.lat, lastPos.lon], 16);
+  };
+  $('hours').onchange = function () { firstLoad = true; load(); };
+
+  load();
+  setInterval(load, 30000);
+</script>
+</body>
+</html>
