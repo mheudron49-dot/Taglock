@@ -266,6 +266,7 @@
       state = '🔓 Déverrouillée';
       sub = 'Aucune alarme ne se déclenche.';
     }
+    if (rep && rep.phoneNear) sub += '<br>📱 iPhone à côté de la moto.';
     if (rep && rep.imuOk === false) sub += '<br>⚠️ Capteur MPU6050 non détecté sur la moto.';
     else if (rep && !rep.calibrated) sub += '<br>ℹ️ Capteur pas encore calibré (Réglages).';
     if (!a.apiReady) sub += '<br>⚠️ Ordres impossibles : clé TTN_API_KEY ou moto pas encore vue (voir README).';
@@ -341,7 +342,7 @@
 
     var c = '';
     if (pend.calib) c = '<div class="pending">⏳ Calibration demandée : garde la moto droite jusqu\'au prochain message (' + nextMsg() + ').</div>';
-    else if (rep && rep.calibFailed && des.calib) c = '<div class="err">✗ Calibration ratée : la moto bougeait (ou capteur absent). Recommence.</div>';
+    else if (rep && rep.calibFailed) c = '<div class="err">✗ Calibration ratée : la moto bougeait (ou capteur absent). Recommence.</div>';
     else if (rep && rep.calibrated) c = '<div class="ok">✓ Capteur calibré.</div>';
     else c = '<div class="pending">Pas encore calibré.</div>';
     $('calibState').innerHTML = c;
